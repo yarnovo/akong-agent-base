@@ -1,6 +1,6 @@
 [project]
 name = "akong-agent-base"
-version = "0.0.1"
+version = "0.1.0"
 description = "阿空 agent backend 通用基础库 · multi-user chat 历史 + Fernet 加密 + LLM tool calling + FastAPI middleware"
 requires-python = ">=3.11"
 authors = [{ name = "阿空智能科技" }]
