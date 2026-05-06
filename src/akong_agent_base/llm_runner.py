@@ -1,14 +1,11 @@
-"""LLM tool calling 主循环 · 抽自 mail-dayou-agent v0.1 chat_turn。
+"""LLM tool calling 主循环 · skill 驱动 (v0.2 砍 hardcode TOOLS · 老板 5-7 拍最佳设计)。
 
 agent 只需提供:
-- tools (function calling JSON schema 数组)
-- tool_impls (name -> callable(args, user_id) -> dict)
-- system_prompt_loader (callable() -> str)
+- skills: list[Skill] (discover_skills 扫文件夹自动拿)
+- base_prompt_loader: callable() -> str (agent 基础人格 prompt · skill prompts 自动 append)
 
-运行:
-- 多轮 (default 5) tool calling loop · 拿不到 tool_calls 即终态
-- LLM 出错 / 超轮 → 返 reply 错误信息 · 不抛异常
-- dashscope_key_resolver 缺省时走 env DASHSCOPE_API_KEY
+LLMRunner 拍平所有 skill 的 tools / impls / prompt 给 LLM (eager mode v0.2)。
+v0.3 留 lazy mode (use_skill meta-tool · 按需加载 · 省 context)。
 """
 from __future__ import annotations
 import json
@@ -17,6 +14,8 @@ from typing import Callable
 
 import dashscope
 from dashscope import Generation
+
+from .skill import Skill, combine_skills
 
 
 DEFAULT_MODEL = "deepseek-v4-pro"
@@ -30,12 +29,11 @@ def _default_dashscope_key() -> str:
 
 
 class LLMRunner:
-    """tool calling 主循环 · agent 注入 tools / impls / system prompt loader。
+    """tool calling 主循环 · skill 驱动。
 
     Args:
-        tools: dashscope function-calling 格式 tool schema 数组
-        tool_impls: dict[name, callable(args: dict, user_id: str) -> dict]
-        system_prompt_loader: 每次 chat_turn 调用 · 返当下 system prompt (允许动态)
+        skills: list[Skill] · agent 启动时 discover_skills() 拿
+        base_prompt_loader: callable() -> str · agent 基础人格 (skill prompts 自动 append 到 system)
         model: dashscope 模型名 · default deepseek-v4-pro
         dashscope_key_resolver: 返 api_key str · 缺省走 env DASHSCOPE_API_KEY
         max_tool_rounds: 最多 tool 轮数 · default 5 · 防死循环
@@ -43,19 +41,25 @@ class LLMRunner:
 
     def __init__(
         self,
-        tools: list[dict],
-        tool_impls: dict[str, Callable[[dict, str], dict]],
-        system_prompt_loader: Callable[[], str],
+        skills: list[Skill],
+        base_prompt_loader: Callable[[], str],
         model: str = DEFAULT_MODEL,
         dashscope_key_resolver: Callable[[], str] | None = None,
         max_tool_rounds: int = DEFAULT_MAX_TOOL_ROUNDS,
     ) -> None:
-        self.tools = tools
-        self.tool_impls = tool_impls
-        self.system_prompt_loader = system_prompt_loader
+        self.skills = skills
+        self.base_prompt_loader = base_prompt_loader
         self.model = model
         self.dashscope_key_resolver = dashscope_key_resolver or _default_dashscope_key
         self.max_tool_rounds = max_tool_rounds
+        # 启动时拍平 (skill 不动态加载 · v0.2 eager)
+        self.tools, self.tool_impls, self._skill_prompts = combine_skills(skills)
+
+    def _build_system_prompt(self) -> str:
+        base = self.base_prompt_loader()
+        if self._skill_prompts:
+            return f"{base}\n\n## 已装 skills\n\n{self._skill_prompts}"
+        return base
 
     def chat_turn(self, user_id: str, messages: list[dict]) -> dict:
         """单轮 chat · 返 {reply, used_tools}。
@@ -64,7 +68,7 @@ class LLMRunner:
         返 {reply: str, used_tools: [{name, args, result}]}
         """
         dashscope.api_key = self.dashscope_key_resolver()
-        sys_prompt = self.system_prompt_loader()
+        sys_prompt = self._build_system_prompt()
         full_msgs = [{"role": "system", "content": sys_prompt}] + messages
         used_tools: list[dict] = []
 
