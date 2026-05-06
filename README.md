@@ -22,7 +22,7 @@ uv add "akong-agent-base @ file:///path/to/akong-agent-base"
 ## 用法
 
 ```python
-from fastapi import FastAPI
+from fastapi import FastAPI, Depends
 from akong_agent_base import (
     db, chat_store, crypto,
     require_user,
@@ -33,18 +33,23 @@ from akong_agent_base import (
 app = FastAPI()
 
 # 1. 启动初始化 db (WAL · 通用 schema · agent 自加额外表)
+MY_AGENT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS my_thing (id INTEGER PRIMARY KEY, note TEXT);
+"""
+
 @app.on_event("startup")
 def _startup():
     db.init()
     db.exec_script(MY_AGENT_SCHEMA)  # agent-specific tables
 
 # 2. 挂 chat endpoint (POST /api/chat / GET /api/chat/history / POST /api/chat/topic-break)
-register_chat_routes(app, llm_runner=LLMRunner(
+runner = LLMRunner(
     tools=MY_TOOLS,
     tool_impls=MY_TOOL_IMPLS,
     system_prompt_loader=lambda: open("workspace/SOUL.md").read(),
     model="deepseek-v4-pro",
-))
+)
+register_chat_routes(app, runner)
 
 # 3. middleware: 任何 endpoint 需 user_id
 @app.get("/api/me/data")
@@ -58,8 +63,9 @@ def my_data(user_id: str = Depends(require_user)):
 |---|---|---|
 | `AGENT_MASTER_KEY` | Fernet master key (32 字节 base64) | 是 |
 | `DASHSCOPE_API_KEY` | 阿里百炼 (deepseek-v4-pro/flash) | 是 |
-| `AGENT_NAS_ROOT` | sqlite 路径 (default `/mnt/nas/<agent>/`) | 否 |
-| `AGENT_NAME` | sqlite 文件名 (default `agent.sqlite`) | 否 |
+| `AGENT_NAS_ROOT` | sqlite 路径 (default `/mnt/nas/agent`) | 否 |
+| `AGENT_DB_NAME` | sqlite 文件名 (default `agent.sqlite`) | 否 |
+| `AGENT_USE_NAS` | `1` 强制走 NAS 路径 (即使目录不存在也建) | 否 |
 
 ## 模块
 
@@ -73,8 +79,8 @@ def my_data(user_id: str = Depends(require_user)):
 ## 状态
 
 - [x] v0.0 骨架 + 派活 brief
-- [ ] v0.1 抽 5 模块 + tests + 接 maintainer
-- [ ] v0.2 mail-dayou + 其他 agent 切上来
+- [x] v0.1 抽 6 模块 + tests + PR (REQ-001)
+- [ ] v0.2 mail-dayou + 其他 agent 切上来 (#133)
 
 ## License
 
